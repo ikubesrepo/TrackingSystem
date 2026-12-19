@@ -7,7 +7,7 @@ router.post('/excel',upload.single('file'),async(req:AuthRequest,res,next)=>{try
  const sprintCache=new Map((await db.query.sprints.findMany({where:eq(sprints.projectId,projectId)})).map(s=>[s.name.toLowerCase(),s.id]));
  const allUsers=await db.select({id:users.id,email:users.email,name:users.name}).from(users);const userByEmail=new Map(allUsers.map(u=>[u.email.toLowerCase(),u.id]));const userByName=new Map(allUsers.map(u=>[u.name.toLowerCase(),u.id]));
  let counter=project.ticketCounter,created=0,updated=0;const keys:string[]=[];const byExternal=new Map<string,number>();
- const existing=await db.query.tickets.findMany({where:eq(tickets.projectId,projectId),columns:{id:true,key:true,externalId:true}});for(const t of existing)if(t.externalId)byExternal.set(t.externalId,t.id);
+ const existing=await db.query.tickets.findMany({where:eq(tickets.projectId,projectId),columns:{id:true,key:true,externalId:true}});for(const t of existing)if(t.externalId){byExternal.set(t.externalId,t.id);byExternal.set(t.externalId.replace(/^LUUMO-/i,''),t.id);byExternal.set('LUUMO-'+t.externalId.replace(/^LUUMO-/i,''),t.id);}
  for(const row of allRows){const{assigneeEmail,sprintName,...fields}=row as any;const values:any={...fields,projectId,sprintId:sprintName?sprintCache.get(String(sprintName).toLowerCase()):undefined,assigneeId:assigneeEmail?userByEmail.get(String(assigneeEmail).toLowerCase()):undefined,ownerId:fields.ownerName?userByName.get(String(fields.ownerName).toLowerCase()):undefined,updatedAt:new Date()};
   Object.keys(values).forEach(k=>values[k]===undefined&&delete values[k]);
   const existingId=row.externalId?byExternal.get(row.externalId):undefined;

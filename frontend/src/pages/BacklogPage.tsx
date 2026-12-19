@@ -248,7 +248,7 @@ export default function BacklogPage() {
                     <td className="px-4 py-3 text-gray-500">{t.storyPoints || '—'}</td>
                     <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
                       <button className="text-red-400 hover:text-red-600 text-xs"
-                        onClick={() => { if (confirm('Delete?')) deleteMut.mutate(t.id); }}>✕</button>
+                        onClick={() => deleteMut.mutate(t.id)}>✕</button>
                     </td>
                   </tr>
                 ))}

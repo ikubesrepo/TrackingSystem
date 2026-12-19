@@ -98,7 +98,7 @@ export const tickets = pgTable('tickets', {
   area: varchar('area', { length: 255 }),
   validatorVerdict: varchar('validator_verdict', { length: 100 }),
   validatorRationale: text('validator_rationale'),
-  evidenceLevel: varchar('evidence_level', { length: 100 }),
+  evidenceLevel: text('evidence_level'),
   affectedCount: integer('affected_count'),
   affectedSampleIds: text('affected_sample_ids'),
   rootCause: text('root_cause'),
