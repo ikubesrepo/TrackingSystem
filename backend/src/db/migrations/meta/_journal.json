@@ -22,6 +22,13 @@
       "when": 1797705301473,
       "tag": "0002_defect_tracking_workflow",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797705301474,
+      "tag": "0003_defect_tracking_fields",
+      "breakpoints": true
     }
   ]
 }
