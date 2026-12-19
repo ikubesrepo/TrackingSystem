@@ -42,15 +42,8 @@ export function TypeBadge({ type }: { type: TicketType }) {
 }
 
 // ─── Status Badge ──────────────────────────────────────────────────────────────
-const statusColors: Record<TicketStatus, string> = {
-  todo: 'bg-gray-100 text-gray-700',
-  in_progress: 'bg-blue-100 text-blue-700',
-  in_review: 'bg-purple-100 text-purple-700',
-  done: 'bg-green-100 text-green-700',
-};
-const statusLabels: Record<TicketStatus, string> = {
-  todo: 'To Do', in_progress: 'In Progress', in_review: 'In Review', done: 'Done',
-};
+const statusColors: Record<TicketStatus, string> = {open:'bg-gray-100 text-gray-700',claimed:'bg-cyan-100 text-cyan-800',in_progress:'bg-blue-100 text-blue-700',ready_for_retest:'bg-purple-100 text-purple-700',retest_pass:'bg-teal-100 text-teal-800',closed:'bg-green-100 text-green-700',reopened:'bg-red-100 text-red-700',parked:'bg-yellow-100 text-yellow-800',blocked:'bg-orange-100 text-orange-800',closed_not_a_defect:'bg-gray-200 text-gray-600'};
+const statusLabels: Record<TicketStatus, string> = {open:'Open',claimed:'Claimed',in_progress:'In Progress',ready_for_retest:'Ready for Retest',retest_pass:'Retest Pass',closed:'Closed',reopened:'Reopened',parked:'Parked',blocked:'Blocked',closed_not_a_defect:'Closed - Not a Defect'};
 
 export function StatusBadge({ status }: { status: TicketStatus }) {
   return <span className={clsx('badge', statusColors[status])}>{statusLabels[status]}</span>;

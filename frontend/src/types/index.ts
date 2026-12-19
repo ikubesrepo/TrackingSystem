@@ -1,6 +1,8 @@
 export type ProjectMemberRole = 'owner' | 'member' | 'viewer';
 export type TicketType = 'story' | 'defect' | 'task';
-export type TicketStatus = 'todo' | 'in_progress' | 'in_review' | 'done';
+export type TicketStatus = 'open'|'claimed'|'in_progress'|'ready_for_retest'|'retest_pass'|'closed'|'reopened'|'parked'|'blocked'|'closed_not_a_defect';
+export const TICKET_STATUSES: {value:TicketStatus;label:string}[]=[{value:'open',label:'Open'},{value:'claimed',label:'Claimed'},{value:'in_progress',label:'In Progress'},{value:'ready_for_retest',label:'Ready for Retest'},{value:'retest_pass',label:'Retest Pass'},{value:'closed',label:'Closed'},{value:'reopened',label:'Reopened'},{value:'parked',label:'Parked'},{value:'blocked',label:'Blocked'},{value:'closed_not_a_defect',label:'Closed - Not a Defect'}];
+export type Severity = Priority;
 export type Priority = 'critical' | 'high' | 'medium' | 'low';
 export type SprintStatus = 'planning' | 'active' | 'completed';
 export type RepoType = 'local' | 'github';
@@ -59,6 +61,11 @@ export interface Ticket {
   actualResult?: string;
   status: TicketStatus;
   priority: Priority;
+  externalId?: string; severity?: Severity; workstream?: string; tier?: string; area?: string;
+  validatorVerdict?: string; validatorRationale?: string; evidenceLevel?: string;
+  affectedCount?: number; affectedSampleIds?: string; rootCause?: string; permanentFix?: string; prevention?: string;
+  retestCriteria?: string; retestResult?: string; ownerId?: number; ownerName?: string; owner?: User;
+  parentRootId?: number; parentRootExternalId?: string; parentRoot?: Ticket; source?: string;
   assigneeId?: number;
   reporterId?: number;
   storyPoints?: number;
@@ -149,3 +156,5 @@ export interface ReportSummary {
   byType: Record<string, number>;
   byPriority: Record<string, number>;
 }
+
+export interface PaginatedTickets{data:Ticket[];total:number;page:number;pageSize:number;totalPages:number;}

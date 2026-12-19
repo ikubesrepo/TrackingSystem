@@ -1,5 +1,5 @@
 import { api } from './client';
-import type { Project, Ticket, Sprint, GitRepo, Document, User, ProjectMember, ProjectMemberRole } from '../types';
+import type { Project, Ticket, Sprint, GitRepo, Document, User, ProjectMember, ProjectMemberRole, PaginatedTickets } from '../types';
 
 // ─── Auth ─────────────────────────────────────────────────────────────────────
 export const authApi = {
@@ -31,6 +31,8 @@ export const projectsApi = {
 export const ticketsApi = {
   list: (projectId: number, params?: Record<string, string>) =>
     api.get<Ticket[]>(`/projects/${projectId}/tickets`, { params }),
+  listPage: (projectId: number, params?: Record<string, string>) =>
+    api.get<PaginatedTickets>(`/projects/${projectId}/tickets`, { params }),
   get: (projectId: number, ticketId: number) =>
     api.get<Ticket>(`/projects/${projectId}/tickets/${ticketId}`),
   create: (projectId: number, data: Partial<Ticket>) =>
@@ -105,10 +107,11 @@ export const importApi = {
   uploadExcel: (projectId: number, file: File) => {
     const form = new FormData();
     form.append('file', file);
-    return api.post<{ imported: number; keys: string[] }>(
+    return api.post<{ imported: number; created:number; updated:number; keys: string[] }>(
       `/projects/${projectId}/import/excel`,
       form,
       { headers: { 'Content-Type': 'multipart/form-data' } }
     );
   },
+  exportTickets: (projectId: number, format: 'csv'|'xlsx') => api.get(`/projects/${projectId}/import/export`, { params:{format}, responseType:'blob' }),
 };

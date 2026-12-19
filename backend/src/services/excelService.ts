@@ -1,85 +1,16 @@
 import * as XLSX from 'xlsx';
-
-export interface ParsedTicketRow {
-  type: 'story' | 'defect' | 'task';
-  title: string;
-  description?: string;
-  acceptanceCriteria?: string;
-  stepsToReproduce?: string;
-  expectedResult?: string;
-  actualResult?: string;
-  priority: 'critical' | 'high' | 'medium' | 'low';
-  storyPoints?: number;
-  labels?: string[];
-  assigneeEmail?: string;
-  sprintName?: string;
-}
-
-export function parseExcelTickets(buffer: Buffer): { stories: ParsedTicketRow[]; defects: ParsedTicketRow[] } {
-  const workbook = XLSX.read(buffer, { type: 'buffer' });
-  const stories: ParsedTicketRow[] = [];
-  const defects: ParsedTicketRow[] = [];
-
-  if (workbook.SheetNames.includes('Stories')) {
-    const rows = XLSX.utils.sheet_to_json<Record<string, string>>(workbook.Sheets['Stories']);
-    for (const row of rows) {
-      if (!row['Title']) continue;
-      stories.push({
-        type: 'story',
-        title: row['Title'],
-        description: row['Description'],
-        acceptanceCriteria: row['Acceptance Criteria'],
-        priority: (row['Priority']?.toLowerCase() as any) || 'medium',
-        storyPoints: row['Story Points'] ? parseInt(row['Story Points']) : undefined,
-        labels: row['Labels'] ? row['Labels'].split(',').map((l) => l.trim()) : [],
-        assigneeEmail: row['Assignee Email'],
-        sprintName: row['Sprint'],
-      });
-    }
-  }
-
-  if (workbook.SheetNames.includes('Defects')) {
-    const rows = XLSX.utils.sheet_to_json<Record<string, string>>(workbook.Sheets['Defects']);
-    for (const row of rows) {
-      if (!row['Title']) continue;
-      defects.push({
-        type: 'defect',
-        title: row['Title'],
-        description: row['Description'],
-        stepsToReproduce: row['Steps To Reproduce'],
-        expectedResult: row['Expected Result'],
-        actualResult: row['Actual Result'],
-        priority: (row['Priority']?.toLowerCase() as any) || 'medium',
-        labels: row['Labels'] ? row['Labels'].split(',').map((l) => l.trim()) : [],
-        assigneeEmail: row['Assignee Email'],
-        sprintName: row['Sprint'],
-      });
-    }
-  }
-
-  return { stories, defects };
-}
-
-export function generateTemplate(): Buffer {
-  const workbook = XLSX.utils.book_new();
-
-  // Stories sheet
-  const storiesData = [
-    ['Title', 'Description', 'Acceptance Criteria', 'Priority', 'Story Points', 'Labels', 'Assignee Email', 'Sprint'],
-    ['As a user, I want to login', 'User should be able to login with email and password', 'Given/When/Then...', 'high', '5', 'auth,security', 'dev@example.com', 'Sprint 1'],
-  ];
-  const storiesSheet = XLSX.utils.aoa_to_sheet(storiesData);
-  storiesSheet['!cols'] = [{ wch: 40 }, { wch: 50 }, { wch: 50 }, { wch: 12 }, { wch: 14 }, { wch: 20 }, { wch: 25 }, { wch: 15 }];
-  XLSX.utils.book_append_sheet(workbook, storiesSheet, 'Stories');
-
-  // Defects sheet
-  const defectsData = [
-    ['Title', 'Description', 'Steps To Reproduce', 'Expected Result', 'Actual Result', 'Priority', 'Labels', 'Assignee Email', 'Sprint'],
-    ['Login button not working', 'Clicking login button shows no response', '1. Navigate to /login\n2. Click login', 'User is logged in', 'Nothing happens', 'critical', 'auth,bug', 'dev@example.com', 'Sprint 1'],
-  ];
-  const defectsSheet = XLSX.utils.aoa_to_sheet(defectsData);
-  defectsSheet['!cols'] = [{ wch: 40 }, { wch: 40 }, { wch: 40 }, { wch: 30 }, { wch: 30 }, { wch: 12 }, { wch: 20 }, { wch: 25 }, { wch: 15 }];
-  XLSX.utils.book_append_sheet(workbook, defectsSheet, 'Defects');
-
-  return Buffer.from(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }));
-}
+import { normalizeStatus } from '../validation/tickets';
+export interface ParsedTicketRow { [k:string]:any; type:'story'|'defect'|'task'; title:string; priority:'critical'|'high'|'medium'|'low'; }
+const norm=(s:string)=>s.toLowerCase().replace(/[^a-z0-9]/g,'');
+const aliases:Record<string,string>={externalid:'externalId',defectid:'externalId',id:'externalId',ticketkey:'externalId',key:'externalId',title:'title',description:'description',acceptancecriteria:'acceptanceCriteria',stepstoreproduce:'stepsToReproduce',steps:'stepsToReproduce',expectedresult:'expectedResult',actualresult:'actualResult',status:'status',priority:'priority',severity:'severity',workstream:'workstream',parentrootworkstream:'workstream',tier:'tier',fixtier:'tier',area:'area',areapage:'area',validatorverdict:'validatorVerdict',auditverdict:'validatorVerdict',verdict:'validatorVerdict',validatorrationale:'validatorRationale',rationale:'validatorRationale',evidencelevel:'evidenceLevel',evidence:'evidenceLevel',affectedcount:'affectedCount',affectedsampleids:'affectedSampleIds',sampleids:'affectedSampleIds',rootcause:'rootCause',permanentfix:'permanentFix',fix:'permanentFix',prevention:'prevention',retestcriteria:'retestCriteria',retestresult:'retestResult',owner:'ownerName',ownername:'ownerName',assignee:'assigneeEmail',assigneeemail:'assigneeEmail',parentroot:'parentRootExternalId',parentrootid:'parentRootExternalId',parentrootexternalid:'parentRootExternalId',source:'source',storypoints:'storyPoints',labels:'labels',branchname:'branchName',branch:'branchName',sprint:'sprintName',sprintname:'sprintName',type:'type'};
+const level=(v:any)=>{const s=String(v||'medium').toLowerCase();return ['critical','high','medium','low'].includes(s)?s:'medium';};
+function parseRows(rows:Record<string,any>[],defaultType:string):ParsedTicketRow[]{const out:ParsedTicketRow[]=[];for(const raw of rows){const r:any={};for(const[k,v]of Object.entries(raw)){const f=aliases[norm(k)];if(f&&v!==''&&v!=null)r[f]=typeof v==='string'?v.trim():v;} if(!r.title)continue; r.type=['story','defect','task'].includes(String(r.type||defaultType).toLowerCase())?String(r.type||defaultType).toLowerCase():defaultType; r.priority=level(r.priority); if(r.severity)r.severity=level(r.severity); r.status=normalizeStatus(r.status)||'open'; if(r.storyPoints!=null)r.storyPoints=parseInt(r.storyPoints)||undefined; if(r.affectedCount!=null)r.affectedCount=parseInt(r.affectedCount)||undefined; if(typeof r.labels==='string')r.labels=r.labels.split(',').map((x:string)=>x.trim()).filter(Boolean); out.push(r);}return out;}
+export function parseExcelTickets(buffer:Buffer){const wb=XLSX.read(buffer,{type:'buffer'});let stories:ParsedTicketRow[]=[],defects:ParsedTicketRow[]=[],tasks:ParsedTicketRow[]=[];
+ for(const name of wb.SheetNames){const rows=XLSX.utils.sheet_to_json<Record<string,any>>(wb.Sheets[name],{defval:''});const lower=name.toLowerCase();const def=lower.includes('stor')?'story':lower.includes('task')?'task':'defect';const parsed=parseRows(rows,def);for(const r of parsed)(r.type==='story'?stories:r.type==='task'?tasks:defects).push(r);}
+ return{stories,defects,tasks};}
+export const EXPORT_COLUMNS=['externalId','key','type','title','description','acceptanceCriteria','stepsToReproduce','expectedResult','actualResult','status','priority','severity','workstream','tier','area','validatorVerdict','validatorRationale','evidenceLevel','affectedCount','affectedSampleIds','rootCause','permanentFix','prevention','retestCriteria','retestResult','ownerName','parentRootExternalId','source','labels','branchName','storyPoints'];
+export function generateTemplate():Buffer{const wb=XLSX.utils.book_new();const headers=['External ID','Title','Description','Steps To Reproduce','Expected Result','Actual Result','Status','Priority','Severity','Workstream','Tier','Area','Validator Verdict','Validator Rationale','Evidence Level','Affected Count','Affected Sample IDs','Root Cause','Permanent Fix','Prevention','Retest Criteria','Retest Result','Owner','Assignee Email','Parent Root External ID','Source','Labels','Branch Name','Sprint'];
+ const example=['DEF-001','Example defect','What is wrong','1. Open page','Works','Fails','open','high','critical','C1 Exam shell','Tier 1','Mock','valid','Evidence-based rationale','code+db','42','Q1,Q2','Root mechanism','Fix at root','Validator test','Retest steps','', 'Owner name','dev@example.com','','E2E testing','bug','fix/example',''];
+ for(const[name,rows]of[['Defects',[headers,example]],['Stories',[['External ID','Title','Description','Acceptance Criteria','Status','Priority','Labels','Assignee Email','Sprint'],['US-001','As a user...','Desc','Given/When/Then','open','high','auth','dev@example.com','Sprint 1']]],['Tasks',[['External ID','Title','Description','Status','Priority','Labels','Assignee Email','Sprint'],['TASK-001','Do thing','Desc','open','medium','','dev@example.com','']]]]as const){const ws=XLSX.utils.aoa_to_sheet(rows as any);ws['!cols']=headers.map(()=>({wch:18}));XLSX.utils.book_append_sheet(wb,ws,name);}
+ return Buffer.from(XLSX.write(wb,{type:'buffer',bookType:'xlsx'}));}
+export function exportTickets(rows:any[],format:'csv'|'xlsx'):Buffer{const data=rows.map(r=>Object.fromEntries(EXPORT_COLUMNS.map(c=>[c,Array.isArray(r[c])?r[c].join(','):r[c]??''])));const ws=XLSX.utils.json_to_sheet(data,{header:EXPORT_COLUMNS});if(format==='csv')return Buffer.from(XLSX.utils.sheet_to_csv(ws));const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Defects');return Buffer.from(XLSX.write(wb,{type:'buffer',bookType:'xlsx'}));}

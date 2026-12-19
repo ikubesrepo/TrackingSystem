@@ -10,10 +10,11 @@ import { PriorityBadge, TypeBadge, Avatar, EmptyState, Spinner } from '../compon
 import type { Ticket, TicketStatus } from '../types';
 
 const COLUMNS: { id: TicketStatus; label: string; color: string }[] = [
-  { id: 'todo', label: 'To Do', color: 'border-t-gray-400' },
-  { id: 'in_progress', label: 'In Progress', color: 'border-t-blue-500' },
-  { id: 'in_review', label: 'In Review', color: 'border-t-purple-500' },
-  { id: 'done', label: 'Done', color: 'border-t-green-500' },
+  { id:'open',label:'Open',color:'border-t-gray-400' },{id:'claimed',label:'Claimed',color:'border-t-cyan-500'},
+  {id:'in_progress',label:'In Progress',color:'border-t-blue-500'},{id:'ready_for_retest',label:'Ready for Retest',color:'border-t-purple-500'},
+  {id:'retest_pass',label:'Retest Pass',color:'border-t-teal-500'},{id:'closed',label:'Closed',color:'border-t-green-500'},
+  {id:'reopened',label:'Reopened',color:'border-t-red-500'},{id:'parked',label:'Parked',color:'border-t-yellow-500'},
+  {id:'blocked',label:'Blocked',color:'border-t-orange-500'},{id:'closed_not_a_defect',label:'Not a Defect',color:'border-t-gray-300'},
 ];
 
 function TicketCard({ ticket, index, onClick }: { ticket: Ticket; index: number; onClick: () => void }) {
@@ -33,7 +34,7 @@ function TicketCard({ ticket, index, onClick }: { ticket: Ticket; index: number;
           </div>
           <p className="text-sm font-medium text-gray-900 mb-2 line-clamp-2">{ticket.title}</p>
           <div className="flex items-center justify-between">
-            <span className="font-mono text-xs text-gray-400">{ticket.key}</span>
+            <span className="font-mono text-xs text-gray-400">{ticket.externalId || ticket.key}</span>
             <div className="flex items-center gap-1.5">
               {ticket.storyPoints && (
                 <span className="text-xs bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded">{ticket.storyPoints}</span>

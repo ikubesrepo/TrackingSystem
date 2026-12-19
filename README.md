@@ -68,3 +68,8 @@ git commit -m "Implement login form [MYAPP-US-3] [MYAPP-DEF-1]"
 ```
 
 Tickets `MYAPP-US-3` and `MYAPP-DEF-1` will automatically appear on those ticket detail pages under "Commits".
+
+## Defect tracking workflow (any project)
+Statuses: Open → Claimed → In Progress → Ready for Retest → Retest Pass → Closed, plus Reopened/Parked/Blocked/Closed-Not-a-Defect. Legacy To Do/In Review/Done import and migrate to Open/Ready for Retest/Closed.
+Defects carry External ID (upsert key per project), severity separate from priority, workstream/tier/area, validator verdict/rationale/evidence level, affected count/sample IDs, root cause, permanent fix, prevention, retest criteria/result, owner/assignee, parent-root link, and source. Import Excel/CSV with all fields; export CSV/Excel from Import page. Example: a Luumo project can import DEF-055..449 with C1-C8 workstreams; no project-specific values are hard-coded.
+Deploy: run backend migration (`npm run db:migrate --prefix backend`, migration 0002) before/with backend deploy, then deploy frontend. Back up DB first.

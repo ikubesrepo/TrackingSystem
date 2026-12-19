@@ -5,7 +5,8 @@ import { Modal, PriorityBadge, StatusBadge, TypeBadge, Avatar, Spinner } from '.
 import type { Ticket } from '../../types';
 import { format } from 'date-fns';
 
-const STATUSES = ['todo', 'in_progress', 'in_review', 'done'] as const;
+import { TICKET_STATUSES } from '../../types';
+const STATUSES = TICKET_STATUSES;
 const PRIORITIES = ['critical', 'high', 'medium', 'low'] as const;
 
 export function TicketModal({
@@ -65,7 +66,7 @@ export function TicketModal({
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 mb-3">
             <TypeBadge type={t.type} />
-            <span className="text-sm font-mono text-gray-500">{t.key}</span>
+            <span className="text-sm font-mono text-gray-500">{t.externalId || t.key}</span>{t.externalId && <span className="text-xs text-gray-400">{t.key}</span>}
             {t.branchName && (
               <span className="badge bg-gray-100 text-gray-600 font-mono">🌿 {t.branchName}</span>
             )}
@@ -97,6 +98,15 @@ export function TicketModal({
                     onEnrich={() => handleEnrich('stepsToReproduce')} enriching={enriching} />
                   <Section label="Expected Result" value={t.expectedResult} />
                   <Section label="Actual Result" value={t.actualResult} />
+                  <EditableSection label="Validator Verdict" value={t.validatorVerdict} onSave={(v)=>updateMut.mutate({validatorVerdict:v})} />
+                  <EditableSection label="Validator Rationale" value={t.validatorRationale} onSave={(v)=>updateMut.mutate({validatorRationale:v})} />
+                  <EditableSection label="Evidence Level" value={t.evidenceLevel} onSave={(v)=>updateMut.mutate({evidenceLevel:v})} />
+                  <EditableSection label="Affected Sample IDs" value={t.affectedSampleIds} onSave={(v)=>updateMut.mutate({affectedSampleIds:v})} />
+                  <EditableSection label="Root Cause" value={t.rootCause} onSave={(v)=>updateMut.mutate({rootCause:v})} />
+                  <EditableSection label="Permanent Fix" value={t.permanentFix} onSave={(v)=>updateMut.mutate({permanentFix:v})} />
+                  <EditableSection label="Prevention" value={t.prevention} onSave={(v)=>updateMut.mutate({prevention:v})} />
+                  <EditableSection label="Retest Criteria" value={t.retestCriteria} onSave={(v)=>updateMut.mutate({retestCriteria:v})} />
+                  <EditableSection label="Retest Result" value={t.retestResult} onSave={(v)=>updateMut.mutate({retestResult:v})} />
                 </>
               )}
 
@@ -165,7 +175,7 @@ export function TicketModal({
           <Field label="Status">
             <select className="select text-xs" value={t.status}
               onChange={(e) => updateMut.mutate({ status: e.target.value as any })}>
-              {STATUSES.map((s) => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}
+              {STATUSES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
             </select>
           </Field>
           <Field label="Priority">
@@ -174,6 +184,16 @@ export function TicketModal({
               {PRIORITIES.map((p) => <option key={p} value={p}>{p}</option>)}
             </select>
           </Field>
+          {t.type==='defect' && <>
+          <Field label="Severity"><select className="select text-xs" value={t.severity||''} onChange={(e)=>updateMut.mutate({severity:(e.target.value||undefined) as any})}><option value="">—</option>{PRIORITIES.map(x=><option key={x} value={x}>{x}</option>)}</select></Field>
+          <Field label="Workstream"><input className="input text-xs" defaultValue={t.workstream||''} onBlur={(e)=>updateMut.mutate({workstream:e.target.value})} /></Field>
+          <Field label="Tier"><input className="input text-xs" defaultValue={t.tier||''} onBlur={(e)=>updateMut.mutate({tier:e.target.value})} /></Field>
+          <Field label="Area"><input className="input text-xs" defaultValue={t.area||''} onBlur={(e)=>updateMut.mutate({area:e.target.value})} /></Field>
+          <Field label="Affected Count"><input type="number" className="input text-xs" defaultValue={t.affectedCount??''} onBlur={(e)=>updateMut.mutate({affectedCount:e.target.value?parseInt(e.target.value):undefined})} /></Field>
+          <Field label="Owner"><select className="select text-xs" value={t.ownerId||''} onChange={(e)=>updateMut.mutate({ownerId:e.target.value?parseInt(e.target.value):undefined})}><option value="">Unassigned</option>{members?.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select>{t.ownerName && !t.ownerId && <span className="text-xs text-gray-500">{t.ownerName}</span>}</Field>
+          <Field label="Parent Root"><span className="text-xs text-gray-600">{t.parentRoot ? (t.parentRoot.externalId||t.parentRoot.key) : (t.parentRootExternalId||'—')}</span></Field>
+          <Field label="Source"><input className="input text-xs" defaultValue={t.source||''} onBlur={(e)=>updateMut.mutate({source:e.target.value})} /></Field>
+          </>}
           <Field label="Assignee">
             <select className="select text-xs" value={t.assigneeId || ''}
               onChange={(e) => updateMut.mutate({ assigneeId: e.target.value ? parseInt(e.target.value) : undefined })}>
@@ -242,3 +262,5 @@ function Section({ label, value, field, onEnrich, enriching }: {
     </div>
   );
 }
+
+function EditableSection({label,value,onSave}:{label:string;value?:string|null;onSave:(v:string)=>void}){const[editing,setEditing]=useState(false);const[text,setText]=useState(value||'');return(<div><div className="flex items-center justify-between mb-1"><h4 className="text-sm font-semibold text-gray-700">{label}</h4><button className="text-xs text-blue-600 hover:underline" onClick={()=>{setText(value||'');setEditing(!editing);}}>{editing?'Cancel':'Edit'}</button></div>{editing?<div><textarea className="input resize-none" rows={3} value={text} onChange={e=>setText(e.target.value)}/><button className="btn-primary text-xs mt-2" onClick={()=>{onSave(text);setEditing(false);}}>Save</button></div>:value?<p className="text-sm text-gray-700 whitespace-pre-wrap bg-gray-50 rounded p-3">{value}</p>:<p className="text-sm text-gray-400 italic">Not provided</p>}</div>);}
