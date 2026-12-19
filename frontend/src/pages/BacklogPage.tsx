@@ -5,6 +5,7 @@ import { ticketsApi, sprintsApi, aiApi, projectsApi } from '../api';
 import { TopBar } from '../components/Layout/TopBar';
 import { TicketModal } from '../components/TicketDetail/TicketModal';
 import { PriorityBadge, TypeBadge, StatusBadge, Avatar, Modal, EmptyState, Spinner } from '../components/ui';
+import { TICKET_STATUSES } from '../types';
 import type { Ticket, TicketType, Priority } from '../types';
 
 function CreateTicketModal({ projectId, onClose }: { projectId: number; onClose: () => void }) {
@@ -12,7 +13,7 @@ function CreateTicketModal({ projectId, onClose }: { projectId: number; onClose:
   const [form, setForm] = useState({
     type: 'story' as TicketType, title: '', description: '',
     acceptanceCriteria: '', stepsToReproduce: '', expectedResult: '', actualResult: '',
-    priority: 'medium' as Priority, storyPoints: '', labels: '', branchName: '',
+    priority: 'medium' as Priority, severity:'medium' as Priority, externalId:'', workstream:'', tier:'', area:'', source:'', storyPoints: '', labels: '', branchName: '',
   });
   const [briefDesc, setBriefDesc] = useState('');
   const [aiMode, setAiMode] = useState(false);
@@ -135,6 +136,14 @@ function CreateTicketModal({ projectId, onClose }: { projectId: number; onClose:
               onChange={(e) => setForm({ ...form, branchName: e.target.value })} />
           </div>
         </div>
+        {form.type==='defect' && <div className="grid grid-cols-3 gap-3">
+          <div><label className="label">External ID</label><input className="input" placeholder="DEF-001" value={form.externalId} onChange={(e)=>setForm({...form,externalId:e.target.value})} /></div>
+          <div><label className="label">Severity</label><select className="select" value={form.severity} onChange={(e)=>setForm({...form,severity:e.target.value as Priority})}>{(['critical','high','medium','low'] as const).map(x=><option key={x} value={x}>{x}</option>)}</select></div>
+          <div><label className="label">Workstream</label><input className="input" value={form.workstream} onChange={(e)=>setForm({...form,workstream:e.target.value})} /></div>
+          <div><label className="label">Tier</label><input className="input" value={form.tier} onChange={(e)=>setForm({...form,tier:e.target.value})} /></div>
+          <div><label className="label">Area</label><input className="input" value={form.area} onChange={(e)=>setForm({...form,area:e.target.value})} /></div>
+          <div><label className="label">Source</label><input className="input" value={form.source} onChange={(e)=>setForm({...form,source:e.target.value})} /></div>
+        </div>}
         <div>
           <label className="label">Labels (comma separated)</label>
           <input className="input" placeholder="auth, backend, ui" value={form.labels}
@@ -159,15 +168,17 @@ export default function BacklogPage() {
   const [selected, setSelected] = useState<Ticket | null>(null);
   const [typeFilter, setTypeFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [search,setSearch]=useState(''); const [severityFilter,setSeverityFilter]=useState(''); const [workstreamFilter,setWorkstreamFilter]=useState(''); const [page,setPage]=useState(1);
   const qc = useQueryClient();
 
   const params: Record<string, string> = { sprintId: 'null' };
   if (typeFilter) params.type = typeFilter;
   if (statusFilter) params.status = statusFilter;
+  if(search)params.search=search; if(severityFilter)params.severity=severityFilter; if(workstreamFilter)params.workstream=workstreamFilter; params.page=String(page); params.pageSize='50';
 
-  const { data: tickets, isLoading } = useQuery({
+  const { data: pageData, isLoading } = useQuery({
     queryKey: ['tickets', pid, params],
-    queryFn: () => ticketsApi.list(pid, params).then((r) => r.data),
+    queryFn: () => ticketsApi.listPage(pid, params).then((r) => r.data),
   });
 
   const deleteMut = useMutation({
@@ -187,20 +198,20 @@ export default function BacklogPage() {
             <option value="defect">🐛 Defect</option>
             <option value="task">✅ Task</option>
           </select>
-          <select className="select w-40 text-sm" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+          <input className="input w-56 text-sm" placeholder="Search ID, title, workstream…" value={search} onChange={(e)=>{setSearch(e.target.value);setPage(1);}} />
+          <select className="select w-48 text-sm" value={statusFilter} onChange={(e) => {setStatusFilter(e.target.value);setPage(1);}}>
             <option value="">All Statuses</option>
-            <option value="todo">To Do</option>
-            <option value="in_progress">In Progress</option>
-            <option value="in_review">In Review</option>
-            <option value="done">Done</option>
+            {TICKET_STATUSES.map(s=><option key={s.value} value={s.value}>{s.label}</option>)}
           </select>
-          <span className="text-sm text-gray-500 ml-auto">{tickets?.length || 0} items</span>
+          <select className="select w-36 text-sm" value={severityFilter} onChange={(e)=>{setSeverityFilter(e.target.value);setPage(1);}}><option value="">All Severities</option>{(['critical','high','medium','low']).map(x=><option key={x} value={x}>{x}</option>)}</select>
+          <input className="input w-40 text-sm" placeholder="Workstream" value={workstreamFilter} onChange={(e)=>{setWorkstreamFilter(e.target.value);setPage(1);}} />
+          <span className="text-sm text-gray-500 ml-auto">{pageData?.total || 0} items</span>
         </div>
 
         <div className="card overflow-hidden">
           {isLoading ? (
             <div className="flex justify-center py-16"><Spinner /></div>
-          ) : !tickets?.length ? (
+          ) : !pageData?.data.length ? (
             <EmptyState icon="📝" title="Backlog is empty"
               description="Create tickets or move them to the backlog from sprints."
               action={<button className="btn-primary" onClick={() => setShowCreate(true)}>Create Ticket</button>} />
@@ -210,7 +221,7 @@ export default function BacklogPage() {
                 <tr>
                   <th className="text-left px-4 py-3 text-xs font-medium text-gray-500 uppercase w-24">Key</th>
                   <th className="text-left px-4 py-3 text-xs font-medium text-gray-500 uppercase">Title</th>
-                  <th className="text-left px-4 py-3 text-xs font-medium text-gray-500 uppercase w-20">Type</th>
+                  <th className="text-left px-4 py-3 text-xs font-medium text-gray-500 uppercase w-20">Type</th><th className="text-left px-4 py-3 text-xs font-medium text-gray-500 uppercase w-24">Severity</th><th className="text-left px-4 py-3 text-xs font-medium text-gray-500 uppercase w-32">Workstream</th>
                   <th className="text-left px-4 py-3 text-xs font-medium text-gray-500 uppercase w-24">Priority</th>
                   <th className="text-left px-4 py-3 text-xs font-medium text-gray-500 uppercase w-28">Status</th>
                   <th className="text-left px-4 py-3 text-xs font-medium text-gray-500 uppercase w-32">Assignee</th>
@@ -219,12 +230,12 @@ export default function BacklogPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {tickets.map((t) => (
+                {pageData.data.map((t) => (
                   <tr key={t.id} className="hover:bg-gray-50 cursor-pointer" onClick={() => setSelected(t)}>
-                    <td className="px-4 py-3 font-mono text-xs text-gray-500">{t.key}</td>
+                    <td className="px-4 py-3 font-mono text-xs text-gray-500">{t.externalId || t.key}</td>
                     <td className="px-4 py-3 font-medium text-gray-900 max-w-xs truncate">{t.title}</td>
                     <td className="px-4 py-3"><TypeBadge type={t.type} /></td>
-                    <td className="px-4 py-3"><PriorityBadge priority={t.priority} /></td>
+                    <td className="px-4 py-3">{t.severity?<PriorityBadge priority={t.severity}/>:<span className="text-gray-400 text-xs">—</span>}</td><td className="px-4 py-3 text-xs text-gray-600">{t.workstream||"—"}</td><td className="px-4 py-3"><PriorityBadge priority={t.priority} /></td>
                     <td className="px-4 py-3"><StatusBadge status={t.status} /></td>
                     <td className="px-4 py-3">
                       {t.assignee ? (
@@ -244,6 +255,7 @@ export default function BacklogPage() {
               </tbody>
             </table>
           )}
+          {pageData && pageData.totalPages>1 && <div className="flex items-center justify-between px-4 py-3 border-t"><button className="btn-secondary text-xs" disabled={page<=1} onClick={()=>setPage(page-1)}>Previous</button><span className="text-xs text-gray-500">Page {pageData.page} of {pageData.totalPages}</span><button className="btn-secondary text-xs" disabled={page>=pageData.totalPages} onClick={()=>setPage(page+1)}>Next</button></div>}
         </div>
       </div>
       {showCreate && <CreateTicketModal projectId={pid} onClose={() => setShowCreate(false)} />}

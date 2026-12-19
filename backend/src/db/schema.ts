@@ -8,7 +8,8 @@ import { relations } from 'drizzle-orm';
 export const userRoleEnum = pgEnum('user_role', ['admin', 'developer', 'viewer']);
 export const projectMemberRoleEnum = pgEnum('project_member_role', ['owner', 'member', 'viewer']);
 export const ticketTypeEnum = pgEnum('ticket_type', ['story', 'defect', 'task']);
-export const ticketStatusEnum = pgEnum('ticket_status', ['todo', 'in_progress', 'in_review', 'done']);
+export const ticketStatusEnum = pgEnum('ticket_status', ['todo','in_review','done','open','claimed','in_progress','ready_for_retest','retest_pass','closed','reopened','parked','blocked','closed_not_a_defect']);
+export const severityEnum = pgEnum('severity', ['critical','high','medium','low']);
 export const priorityEnum = pgEnum('priority', ['critical', 'high', 'medium', 'low']);
 export const sprintStatusEnum = pgEnum('sprint_status', ['planning', 'active', 'completed']);
 export const repoTypeEnum = pgEnum('repo_type', ['local', 'github']);
@@ -89,7 +90,27 @@ export const tickets = pgTable('tickets', {
   stepsToReproduce: text('steps_to_reproduce'),
   expectedResult: text('expected_result'),
   actualResult: text('actual_result'),
-  status: ticketStatusEnum('status').default('todo').notNull(),
+  status: ticketStatusEnum('status').default('open').notNull(),
+  externalId: varchar('external_id', { length: 100 }),
+  severity: severityEnum('severity'),
+  workstream: varchar('workstream', { length: 255 }),
+  tier: varchar('tier', { length: 100 }),
+  area: varchar('area', { length: 255 }),
+  validatorVerdict: varchar('validator_verdict', { length: 100 }),
+  validatorRationale: text('validator_rationale'),
+  evidenceLevel: varchar('evidence_level', { length: 100 }),
+  affectedCount: integer('affected_count'),
+  affectedSampleIds: text('affected_sample_ids'),
+  rootCause: text('root_cause'),
+  permanentFix: text('permanent_fix'),
+  prevention: text('prevention'),
+  retestCriteria: text('retest_criteria'),
+  retestResult: text('retest_result'),
+  ownerId: integer('owner_id').references(() => users.id, { onDelete: 'set null' }),
+  ownerName: varchar('owner_name', { length: 255 }),
+  parentRootId: integer('parent_root_id'),
+  parentRootExternalId: varchar('parent_root_external_id', { length: 100 }),
+  source: varchar('source', { length: 255 }),
   priority: priorityEnum('priority').default('medium').notNull(),
   assigneeId: integer('assignee_id').references(() => users.id, { onDelete: 'set null' }),
   reporterId: integer('reporter_id').references(() => users.id),
@@ -103,6 +124,9 @@ export const tickets = pgTable('tickets', {
   keyIdx: uniqueIndex('tickets_key_idx').on(t.key),
   projectIdx: index('tickets_project_idx').on(t.projectId),
   sprintIdx: index('tickets_sprint_idx').on(t.sprintId),
+  externalIdx: uniqueIndex('tickets_project_external_idx').on(t.projectId, t.externalId),
+  statusIdx: index('tickets_project_status_idx').on(t.projectId, t.status),
+  workstreamIdx: index('tickets_project_workstream_idx').on(t.projectId, t.workstream),
 }));
 
 // ─── Comments ─────────────────────────────────────────────────────────────────
@@ -190,6 +214,8 @@ export const ticketsRelations = relations(tickets, ({ one, many }) => ({
   sprint: one(sprints, { fields: [tickets.sprintId], references: [sprints.id] }),
   assignee: one(users, { fields: [tickets.assigneeId], references: [users.id], relationName: 'assignee' }),
   reporter: one(users, { fields: [tickets.reporterId], references: [users.id], relationName: 'reporter' }),
+  owner: one(users, { fields: [tickets.ownerId], references: [users.id], relationName: 'owner' }),
+  parentRoot: one(tickets, { fields: [tickets.parentRootId], references: [tickets.id], relationName: 'parentRoot' }),
   comments: many(comments),
   activity: many(activityLog),
 }));

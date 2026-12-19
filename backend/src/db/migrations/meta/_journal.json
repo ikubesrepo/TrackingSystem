@@ -15,6 +15,13 @@
       "when": 1776100000000,
       "tag": "0001_add_project_members",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797705301473,
+      "tag": "0002_defect_tracking_workflow",
+      "breakpoints": true
     }
   ]
 }

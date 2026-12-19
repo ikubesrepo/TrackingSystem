@@ -80,7 +80,7 @@ router.get('/velocity', async (req, res, next) => {
 
       const total = sprintTickets.reduce((s, t) => s + (t.storyPoints || 0), 0);
       const completed = sprintTickets
-        .filter((t) => t.status === 'done')
+        .filter((t) => ['closed','retest_pass'].includes(t.status))
         .reduce((s, t) => s + (t.storyPoints || 0), 0);
 
       velocity.push({
@@ -90,7 +90,7 @@ router.get('/velocity', async (req, res, next) => {
         totalPoints: total,
         completedPoints: completed,
         totalTickets: sprintTickets.length,
-        completedTickets: sprintTickets.filter((t) => t.status === 'done').length,
+        completedTickets: sprintTickets.filter((t) => ['closed','retest_pass'].includes(t.status)).length,
         stories: sprintTickets.filter((t) => t.type === 'story').length,
         defects: sprintTickets.filter((t) => t.type === 'defect').length,
       });

@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { db } from '../db';
 import { tickets, projects, comments, activityLog, commits } from '../db/schema';
-import { eq, and, sql, desc } from 'drizzle-orm';
+import { eq, and, sql, desc, ilike, or, count } from 'drizzle-orm';
+import { ticketCreateSchema, ticketInputSchema, normalizeStatus } from '../validation/tickets';
 import { authenticate, AuthRequest } from '../middleware/auth';
 
 const router = Router({ mergeParams: true });
@@ -11,29 +12,23 @@ router.use(authenticate);
 router.get('/', async (req, res, next) => {
   try {
     const projectId = parseInt((req.params as any).projectId);
-    const { type, status, sprintId, assigneeId } = req.query as Record<string, string>;
-
-    const conditions = [eq(tickets.projectId, projectId)];
-    if (type) conditions.push(eq(tickets.type, type as any));
-    if (status) conditions.push(eq(tickets.status, status as any));
-    if (sprintId === 'null') {
-      conditions.push(sql`${tickets.sprintId} IS NULL`);
-    } else if (sprintId) {
-      conditions.push(eq(tickets.sprintId, parseInt(sprintId)));
-    }
-    if (assigneeId) conditions.push(eq(tickets.assigneeId, parseInt(assigneeId)));
-
-    const rows = await db.query.tickets.findMany({
-      where: and(...conditions),
-      with: {
-        assignee: { columns: { id: true, name: true, avatarUrl: true } },
-        reporter: { columns: { id: true, name: true } },
-        sprint: { columns: { id: true, name: true } },
-      },
-      orderBy: (t, { asc }) => [asc(t.boardOrder), desc(t.createdAt)],
-    });
-    res.json(rows);
-  } catch (err) { next(err); }
+    const q = req.query as Record<string,string>;
+    const conditions:any[]=[eq(tickets.projectId,projectId)];
+    if(q.type)conditions.push(eq(tickets.type,q.type as any));
+    const st=normalizeStatus(q.status); if(q.status&&!st)return res.status(400).json({error:'Invalid status'}); if(st)conditions.push(eq(tickets.status,st as any));
+    if(q.sprintId==='null')conditions.push(sql`${tickets.sprintId} IS NULL`); else if(q.sprintId)conditions.push(eq(tickets.sprintId,parseInt(q.sprintId)));
+    if(q.assigneeId)conditions.push(eq(tickets.assigneeId,parseInt(q.assigneeId)));
+    if(q.ownerId)conditions.push(eq(tickets.ownerId,parseInt(q.ownerId)));
+    for(const f of ['severity','priority','workstream','tier','area','validatorVerdict','evidenceLevel','source','externalId'] as const) if(q[f])conditions.push(eq((tickets as any)[f],q[f]));
+    if(q.search){const term=`%${q.search}%`;conditions.push(or(ilike(tickets.title,term),ilike(tickets.key,term),ilike(tickets.externalId,term),ilike(tickets.workstream,term),ilike(tickets.area,term),ilike(tickets.description,term)));}
+    const where=and(...conditions);
+    const paginated=q.page!==undefined||q.pageSize!==undefined;
+    const page=Math.max(1,parseInt(q.page||'1')||1), pageSize=Math.min(200,Math.max(1,parseInt(q.pageSize||'50')||50));
+    const rows=await db.query.tickets.findMany({where,with:{assignee:{columns:{id:true,name:true,avatarUrl:true}},reporter:{columns:{id:true,name:true}},owner:{columns:{id:true,name:true}},parentRoot:{columns:{id:true,key:true,externalId:true,title:true}},sprint:{columns:{id:true,name:true}}},orderBy:(t,{asc})=>[asc(t.boardOrder),desc(t.createdAt)],...(paginated?{limit:pageSize,offset:(page-1)*pageSize}:{})});
+    if(!paginated)return res.json(rows);
+    const [{value}]=await db.select({value:count()}).from(tickets).where(where);
+    res.json({data:rows,total:Number(value),page,pageSize,totalPages:Math.ceil(Number(value)/pageSize)});
+  }catch(err){next(err);}
 });
 
 // ─── Create ticket ────────────────────────────────────────────────────────────
@@ -46,11 +41,12 @@ router.post('/', async (req: AuthRequest, res, next) => {
     const counter = project.ticketCounter + 1;
     await db.update(projects).set({ ticketCounter: counter }).where(eq(projects.id, projectId));
 
-    const typePrefix = req.body.type === 'story' ? 'US' : req.body.type === 'defect' ? 'DEF' : 'TASK';
+    const parsed=ticketCreateSchema.safeParse(req.body); if(!parsed.success)return res.status(400).json({error:'Validation failed',details:parsed.error.flatten()}); const body=parsed.data;
+    const typePrefix = body.type === 'story' ? 'US' : body.type === 'defect' ? 'DEF' : 'TASK';
     const key = `${project.key}-${typePrefix}-${counter}`;
 
     const [ticket] = await db.insert(tickets).values({
-      ...req.body,
+      ...body,
       projectId,
       key,
       reporterId: req.userId,
@@ -76,6 +72,8 @@ router.get('/:ticketId', async (req, res, next) => {
         assignee: { columns: { id: true, name: true, avatarUrl: true } },
         reporter: { columns: { id: true, name: true, avatarUrl: true } },
         sprint: true,
+        owner: { columns: { id: true, name: true, avatarUrl: true } },
+        parentRoot: { columns: { id: true, key: true, externalId: true, title: true } },
         comments: {
           with: { user: { columns: { id: true, name: true, avatarUrl: true } } },
           orderBy: (c, { asc }) => [asc(c.createdAt)],
@@ -98,16 +96,17 @@ router.patch('/:ticketId', async (req: AuthRequest, res, next) => {
     const old = await db.query.tickets.findFirst({ where: eq(tickets.id, ticketId) });
     if (!old) return res.status(404).json({ error: 'Ticket not found' });
 
+    const parsed=ticketInputSchema.safeParse(req.body); if(!parsed.success)return res.status(400).json({error:'Validation failed',details:parsed.error.flatten()});
     const [updated] = await db.update(tickets)
-      .set({ ...req.body, updatedAt: new Date() })
+      .set({ ...parsed.data, updatedAt: new Date() } as any)
       .where(eq(tickets.id, ticketId))
       .returning();
 
     const changes: Array<{ action: string; oldValue: string; newValue: string }> = [];
-    const trackFields = ['status', 'priority', 'assigneeId', 'sprintId', 'storyPoints'] as const;
+    const trackFields = ['status','priority','severity','assigneeId','ownerId','sprintId','storyPoints','validatorVerdict','workstream','tier','area','parentRootId','retestResult'] as const;
     for (const field of trackFields) {
-      if (req.body[field] !== undefined && String(req.body[field]) !== String((old as any)[field] ?? '')) {
-        changes.push({ action: `updated_${field}`, oldValue: String((old as any)[field] ?? ''), newValue: String(req.body[field]) });
+      if ((parsed.data as any)[field] !== undefined && String((parsed.data as any)[field]) !== String((old as any)[field] ?? '')) {
+        changes.push({ action: `updated_${field}`, oldValue: String((old as any)[field] ?? ''), newValue: String((parsed.data as any)[field]) });
       }
     }
     if (changes.length > 0) {
