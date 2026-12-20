@@ -43,6 +43,8 @@ export const ticketsApi = {
     api.delete(`/projects/${projectId}/tickets/${ticketId}`),
   addComment: (projectId: number, ticketId: number, body: string) =>
     api.post(`/projects/${projectId}/tickets/${ticketId}/comments`, { body }),
+  listComments: (projectId: number, ticketId: number) =>
+    api.get<NonNullable<Ticket['comments']>>(`/projects/${projectId}/tickets/${ticketId}/comments`),
   listAttachments: (projectId: number, ticketId: number) =>
     api.get<TicketAttachment[]>(`/projects/${projectId}/tickets/${ticketId}/attachments`),
   uploadAttachment: (projectId: number, ticketId: number, file: File, commentId?: number) => {

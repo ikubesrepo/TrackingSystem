@@ -28,8 +28,22 @@ export function TicketModal({
   const { data: full } = useQuery({
     queryKey: ['ticket', ticket.id],
     queryFn: () => ticketsApi.get(projectId, ticket.id).then((r) => r.data),
+    // List rows have no comments/attachments. Mark the placeholder stale so
+    // the detail fetch runs immediately instead of after the global 30s
+    // staleTime (which showed "Comments (0)" on open/reopen).
     initialData: ticket,
+    initialDataUpdatedAt: 0,
+    staleTime: 0,
   });
+
+  // Comments load from their own endpoint so a slow/failed ticket-detail
+  // payload can never leave the UI stuck at Comments (0) with no retry.
+  const commentsQuery = useQuery({
+    queryKey: ['ticket-comments', ticket.id],
+    queryFn: () => ticketsApi.listComments(projectId, ticket.id).then((r) => r.data),
+    staleTime: 0,
+  });
+  const ticketComments = commentsQuery.data ?? full?.comments;
 
   const { data: members } = useQuery({
     queryKey: ['members', projectId],
@@ -53,7 +67,7 @@ export function TicketModal({
       for (const f of commentFiles) await ticketsApi.uploadAttachment(projectId, ticket.id, f, data.id);
       return data;
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['ticket', ticket.id] }); setComment(''); setCommentFiles([]); setAttachError(''); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['ticket', ticket.id] }); qc.invalidateQueries({ queryKey: ['ticket-comments', ticket.id] }); setComment(''); setCommentFiles([]); setAttachError(''); },
     onError: (e: any) => setAttachError(e?.response?.data?.error || 'Comment/image upload failed'),
   });
 
@@ -65,7 +79,7 @@ export function TicketModal({
 
   const deleteAttachMut = useMutation({
     mutationFn: (attachmentId: number) => ticketsApi.deleteAttachment(projectId, ticket.id, attachmentId),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['ticket', ticket.id] }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['ticket', ticket.id] }); qc.invalidateQueries({ queryKey: ['ticket-comments', ticket.id] }); },
   });
 
   async function handleEnrich(field: 'acceptanceCriteria' | 'stepsToReproduce' | 'description') {
@@ -162,9 +176,13 @@ export function TicketModal({
 
               {/* Comments */}
               <div>
-                <h4 className="text-sm font-semibold text-gray-700 mb-2">Comments ({t.comments?.length || 0})</h4>
+                <h4 className="text-sm font-semibold text-gray-700 mb-2">Comments ({ticketComments ? ticketComments.length : '…'})</h4>
+                {commentsQuery.isLoading && !ticketComments && <p className="text-sm text-gray-400 mb-3">Loading comments…</p>}
+                {commentsQuery.isError && !ticketComments && (
+                  <p className="text-sm text-red-600 mb-3">Comments failed to load. <button className="underline" onClick={() => commentsQuery.refetch()}>Retry</button></p>
+                )}
                 <div className="space-y-3 mb-3">
-                  {t.comments?.map((c) => (
+                  {ticketComments?.map((c) => (
                     <div key={c.id} className="flex gap-2">
                       <Avatar name={c.user?.name || '?'} size="sm" />
                       <div className="flex-1 bg-gray-50 rounded-lg p-3">
