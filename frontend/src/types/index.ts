@@ -78,6 +78,8 @@ export interface Ticket {
   reporter?: User;
   sprint?: Sprint;
   comments?: Comment[];
+  attachments?: TicketAttachment[];
+  closedAt?: string | null;
   activity?: ActivityLog[];
 }
 
@@ -88,6 +90,19 @@ export interface Comment {
   body: string;
   createdAt: string;
   user?: User;
+  attachments?: TicketAttachment[];
+}
+
+export interface TicketAttachment {
+  id: number;
+  ticketId: number;
+  commentId?: number | null;
+  uploadedById?: number | null;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  createdAt: string;
+  uploadedBy?: User;
 }
 
 export interface ActivityLog {

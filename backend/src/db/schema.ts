@@ -3,6 +3,11 @@ import {
   timestamp, pgEnum, index, uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
+import { customType } from 'drizzle-orm/pg-core';
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({
+  dataType: () => 'bytea',
+});
 
 // ─── Enums ────────────────────────────────────────────────────────────────────
 export const userRoleEnum = pgEnum('user_role', ['admin', 'developer', 'viewer']);
@@ -120,6 +125,7 @@ export const tickets = pgTable('tickets', {
   boardOrder: integer('board_order').default(0).notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  closedAt: timestamp('closed_at'),
 }, (t) => ({
   keyIdx: uniqueIndex('tickets_key_idx').on(t.key),
   projectIdx: index('tickets_project_idx').on(t.projectId),
@@ -138,6 +144,24 @@ export const comments = pgTable('comments', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
+
+// ─── Ticket Attachments (images, stored in Postgres bytea) ───────────────────
+// Railway filesystems are ephemeral; images auto-purge 5 days after the
+// ticket is closed (see services/attachments.ts).
+export const ticketAttachments = pgTable('ticket_attachments', {
+  id: serial('id').primaryKey(),
+  ticketId: integer('ticket_id').notNull().references(() => tickets.id, { onDelete: 'cascade' }),
+  commentId: integer('comment_id').references(() => comments.id, { onDelete: 'cascade' }),
+  uploadedById: integer('uploaded_by_id').references(() => users.id, { onDelete: 'set null' }),
+  filename: varchar('filename', { length: 255 }).notNull(),
+  mimeType: varchar('mime_type', { length: 100 }).notNull(),
+  sizeBytes: integer('size_bytes').notNull(),
+  data: bytea('data').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+}, (t) => ({
+  ticketIdx: index('ticket_attachments_ticket_idx').on(t.ticketId),
+  commentIdx: index('ticket_attachments_comment_idx').on(t.commentId),
+}));
 
 // ─── Activity Log ─────────────────────────────────────────────────────────────
 export const activityLog = pgTable('activity_log', {
@@ -190,6 +214,7 @@ export const usersRelations = relations(users, ({ many }) => ({
   ownerTickets: many(tickets, { relationName: 'owner' }),
   comments: many(comments),
   activityLogs: many(activityLog),
+  attachments: many(ticketAttachments),
 }));
 
 export const projectsRelations = relations(projects, ({ one, many }) => ({
@@ -219,6 +244,7 @@ export const ticketsRelations = relations(tickets, ({ one, many }) => ({
   owner: one(users, { fields: [tickets.ownerId], references: [users.id], relationName: 'owner' }),
   parentRoot: one(tickets, { fields: [tickets.parentRootId], references: [tickets.id], relationName: 'parentRoot' }),
   comments: many(comments),
+  attachments: many(ticketAttachments),
   activity: many(activityLog),
   childTickets: many(tickets, { relationName: 'parentRoot' }),
 }));
@@ -228,9 +254,16 @@ export const activityLogRelations = relations(activityLog, ({ one }) => ({
   user: one(users, { fields: [activityLog.userId], references: [users.id] }),
 }));
 
-export const commentsRelations = relations(comments, ({ one }) => ({
+export const commentsRelations = relations(comments, ({ one, many }) => ({
   ticket: one(tickets, { fields: [comments.ticketId], references: [tickets.id] }),
   user: one(users, { fields: [comments.userId], references: [users.id] }),
+  attachments: many(ticketAttachments),
+}));
+
+export const ticketAttachmentsRelations = relations(ticketAttachments, ({ one }) => ({
+  ticket: one(tickets, { fields: [ticketAttachments.ticketId], references: [tickets.id] }),
+  comment: one(comments, { fields: [ticketAttachments.commentId], references: [comments.id] }),
+  uploadedBy: one(users, { fields: [ticketAttachments.uploadedById], references: [users.id] }),
 }));
 
 export const gitReposRelations = relations(gitRepos, ({ one, many }) => ({
@@ -262,6 +295,7 @@ export type InsertGitRepo = typeof gitRepos.$inferInsert;
 export type Commit = typeof commits.$inferSelect;
 export type InsertCommit = typeof commits.$inferInsert;
 export type Comment = typeof comments.$inferSelect;
+export type TicketAttachment = typeof ticketAttachments.$inferSelect;
 export type InsertComment = typeof comments.$inferInsert;
 export type ActivityLog = typeof activityLog.$inferSelect;
 export type Document = typeof documents.$inferSelect;

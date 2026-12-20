@@ -1,5 +1,5 @@
 import { api } from './client';
-import type { Project, Ticket, Sprint, GitRepo, Document, User, ProjectMember, ProjectMemberRole, PaginatedTickets } from '../types';
+import type { Project, Ticket, Sprint, GitRepo, Document, User, ProjectMember, ProjectMemberRole, PaginatedTickets, TicketAttachment } from '../types';
 
 // ─── Auth ─────────────────────────────────────────────────────────────────────
 export const authApi = {
@@ -43,6 +43,19 @@ export const ticketsApi = {
     api.delete(`/projects/${projectId}/tickets/${ticketId}`),
   addComment: (projectId: number, ticketId: number, body: string) =>
     api.post(`/projects/${projectId}/tickets/${ticketId}/comments`, { body }),
+  listAttachments: (projectId: number, ticketId: number) =>
+    api.get<TicketAttachment[]>(`/projects/${projectId}/tickets/${ticketId}/attachments`),
+  uploadAttachment: (projectId: number, ticketId: number, file: File, commentId?: number) => {
+    const form = new FormData();
+    form.append('file', file);
+    if (commentId) form.append('commentId', String(commentId));
+    return api.post<TicketAttachment>(`/projects/${projectId}/tickets/${ticketId}/attachments`, form,
+      { headers: { 'Content-Type': 'multipart/form-data' } });
+  },
+  attachmentContent: (projectId: number, ticketId: number, attachmentId: number) =>
+    api.get(`/projects/${projectId}/tickets/${ticketId}/attachments/${attachmentId}/content`, { responseType: 'blob' }),
+  deleteAttachment: (projectId: number, ticketId: number, attachmentId: number) =>
+    api.delete(`/projects/${projectId}/tickets/${ticketId}/attachments/${attachmentId}`),
   getCommits: (projectId: number, ticketId: number) =>
     api.get(`/projects/${projectId}/tickets/${ticketId}/commits`),
   getActivity: (projectId: number, ticketId: number) =>

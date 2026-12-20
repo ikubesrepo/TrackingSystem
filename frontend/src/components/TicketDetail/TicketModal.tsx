@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ticketsApi, aiApi, projectsApi } from '../../api';
 import { Modal, PriorityBadge, StatusBadge, TypeBadge, Avatar, Spinner } from '../ui';
-import type { Ticket } from '../../types';
+import type { Ticket, TicketAttachment } from '../../types';
 import { format } from 'date-fns';
 
 import { TICKET_STATUSES } from '../../types';
@@ -18,6 +18,10 @@ export function TicketModal({
 }) {
   const qc = useQueryClient();
   const [comment, setComment] = useState('');
+  const [commentFiles, setCommentFiles] = useState<File[]>([]);
+  const [attachError, setAttachError] = useState('');
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const commentFileInputRef = useRef<HTMLInputElement>(null);
   const [enriching, setEnriching] = useState(false);
   const [activeTab, setActiveTab] = useState<'detail' | 'commits' | 'activity'>('detail');
 
@@ -44,8 +48,24 @@ export function TicketModal({
   });
 
   const commentMut = useMutation({
-    mutationFn: (body: string) => ticketsApi.addComment(projectId, ticket.id, body),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['ticket', ticket.id] }); setComment(''); },
+    mutationFn: async (body: string) => {
+      const { data } = await ticketsApi.addComment(projectId, ticket.id, body);
+      for (const f of commentFiles) await ticketsApi.uploadAttachment(projectId, ticket.id, f, data.id);
+      return data;
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['ticket', ticket.id] }); setComment(''); setCommentFiles([]); setAttachError(''); },
+    onError: (e: any) => setAttachError(e?.response?.data?.error || 'Comment/image upload failed'),
+  });
+
+  const uploadMut = useMutation({
+    mutationFn: (files: File[]) => Promise.all(files.map((f) => ticketsApi.uploadAttachment(projectId, ticket.id, f))),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['ticket', ticket.id] }); setAttachError(''); },
+    onError: (e: any) => setAttachError(e?.response?.data?.error || 'Image upload failed'),
+  });
+
+  const deleteAttachMut = useMutation({
+    mutationFn: (attachmentId: number) => ticketsApi.deleteAttachment(projectId, ticket.id, attachmentId),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['ticket', ticket.id] }),
   });
 
   async function handleEnrich(field: 'acceptanceCriteria' | 'stepsToReproduce' | 'description') {
@@ -110,6 +130,36 @@ export function TicketModal({
                 </>
               )}
 
+              {/* Image attachments */}
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <h4 className="text-sm font-semibold text-gray-700">
+                    Attachments ({t.attachments?.length || 0})
+                  </h4>
+                  <button className="text-xs text-blue-600 hover:underline" disabled={uploadMut.isPending}
+                    onClick={() => fileInputRef.current?.click()}>
+                    {uploadMut.isPending ? 'Uploading…' : '📎 Attach image'}
+                  </button>
+                  <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple className="hidden"
+                    onChange={(e) => { const files = Array.from(e.target.files || []); if (files.length) uploadMut.mutate(files); e.target.value = ''; }} />
+                </div>
+                <p className="text-xs text-gray-400 mb-2">
+                  PNG/JPEG/GIF/WebP, max 10 MB each, 20 per ticket. Images auto-delete 5 days after this issue is closed
+                  {(t.status === 'closed' || t.status === 'closed_not_a_defect') && t.closedAt
+                    ? ` (closed ${format(new Date(t.closedAt), 'MMM d, yyyy')} — purge from ${format(new Date(new Date(t.closedAt).getTime() + 5 * 86400000), 'MMM d, yyyy')}; reopening cancels it).`
+                    : '.'}
+                </p>
+                {attachError && <p className="text-xs text-red-600 mb-2">{attachError}</p>}
+                {(t.attachments?.filter((a) => !a.commentId).length || 0) > 0 && (
+                  <div className="flex flex-wrap gap-3 mb-2">
+                    {t.attachments!.filter((a) => !a.commentId).map((a) => (
+                      <AttachmentThumb key={a.id} projectId={projectId} ticketId={ticket.id} attachment={a}
+                        onDelete={() => deleteAttachMut.mutate(a.id)} />
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {/* Comments */}
               <div>
                 <h4 className="text-sm font-semibold text-gray-700 mb-2">Comments ({t.comments?.length || 0})</h4>
@@ -123,6 +173,14 @@ export function TicketModal({
                           <span className="text-xs text-gray-400">{format(new Date(c.createdAt), 'MMM d, h:mm a')}</span>
                         </div>
                         <p className="text-sm text-gray-700 whitespace-pre-wrap">{c.body}</p>
+                        {(c.attachments?.length || 0) > 0 && (
+                          <div className="flex flex-wrap gap-3 mt-2">
+                            {c.attachments!.map((a) => (
+                              <AttachmentThumb key={a.id} projectId={projectId} ticketId={ticket.id} attachment={a}
+                                onDelete={() => deleteAttachMut.mutate(a.id)} />
+                            ))}
+                          </div>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -130,9 +188,23 @@ export function TicketModal({
                 <div className="flex gap-2">
                   <textarea className="input flex-1 resize-none" rows={2} placeholder="Add a comment…"
                     value={comment} onChange={(e) => setComment(e.target.value)} />
-                  <button className="btn-primary self-end" disabled={!comment || commentMut.isPending}
-                    onClick={() => commentMut.mutate(comment)}>Post</button>
+                  <button className="btn-secondary self-end" title="Attach image to comment"
+                    onClick={() => commentFileInputRef.current?.click()}>📎</button>
+                  <input ref={commentFileInputRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple className="hidden"
+                    onChange={(e) => { setCommentFiles((prev) => [...prev, ...Array.from(e.target.files || [])]); e.target.value = ''; }} />
+                  <button className="btn-primary self-end" disabled={(!comment && commentFiles.length === 0) || commentMut.isPending}
+                    onClick={() => commentMut.mutate(comment || '(image attached)')}>Post</button>
                 </div>
+                {commentFiles.length > 0 && (
+                  <div className="flex flex-wrap gap-2 mt-2">
+                    {commentFiles.map((f, i) => (
+                      <span key={i} className="badge bg-gray-100 text-gray-600">
+                        {f.name}
+                        <button className="ml-1 text-red-500" onClick={() => setCommentFiles(commentFiles.filter((_, j) => j !== i))}>×</button>
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -264,3 +336,36 @@ function Section({ label, value, field, onEnrich, enriching }: {
 }
 
 function EditableSection({label,value,onSave}:{label:string;value?:string|null;onSave:(v:string)=>void}){const[editing,setEditing]=useState(false);const[text,setText]=useState(value||'');return(<div><div className="flex items-center justify-between mb-1"><h4 className="text-sm font-semibold text-gray-700">{label}</h4><button className="text-xs text-blue-600 hover:underline" onClick={()=>{setText(value||'');setEditing(!editing);}}>{editing?'Cancel':'Edit'}</button></div>{editing?<div><textarea className="input resize-none" rows={3} value={text} onChange={e=>setText(e.target.value)}/><button className="btn-primary text-xs mt-2" onClick={()=>{onSave(text);setEditing(false);}}>Save</button></div>:value?<p className="text-sm text-gray-700 whitespace-pre-wrap bg-gray-50 rounded p-3">{value}</p>:<p className="text-sm text-gray-400 italic">Not provided</p>}</div>);}
+
+function AttachmentThumb({ projectId, ticketId, attachment, onDelete }: {
+  projectId: number; ticketId: number; attachment: TicketAttachment; onDelete: () => void;
+}) {
+  const [url, setUrl] = useState('');
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let objectUrl = '';
+    let cancelled = false;
+    ticketsApi.attachmentContent(projectId, ticketId, attachment.id)
+      .then((r) => { if (!cancelled) { objectUrl = URL.createObjectURL(r.data); setUrl(objectUrl); } })
+      .catch(() => { if (!cancelled) setFailed(true); });
+    return () => { cancelled = true; if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [projectId, ticketId, attachment.id]);
+  return (
+    <div className="w-36">
+      {url ? (
+        <a href={url} target="_blank" rel="noreferrer" title="Open full size">
+          <img src={url} alt={attachment.filename} className="w-36 h-24 object-cover rounded border border-gray-200" />
+        </a>
+      ) : (
+        <div className="w-36 h-24 rounded border border-gray-200 bg-gray-50 flex items-center justify-center text-xs text-gray-400">
+          {failed ? 'Unavailable' : 'Loading…'}
+        </div>
+      )}
+      <div className="flex items-center justify-between mt-1">
+        <span className="text-xs text-gray-500 truncate" title={attachment.filename}>{attachment.filename}</span>
+        <button className="text-xs text-red-500 hover:underline flex-shrink-0 ml-1" onClick={onDelete}>Delete</button>
+      </div>
+      <div className="text-xs text-gray-400">{Math.max(1, Math.round(attachment.sizeBytes / 1024))} KB{attachment.uploadedBy?.name ? ` · ${attachment.uploadedBy.name}` : ''}</div>
+    </div>
+  );
+}

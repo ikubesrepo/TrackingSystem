@@ -1,12 +1,16 @@
 import { Router } from 'express';
+import multer from 'multer';
 import { db } from '../db';
-import { tickets, projects, comments, activityLog, commits } from '../db/schema';
-import { eq, and, sql, desc, ilike, or, count } from 'drizzle-orm';
+import { tickets, projects, comments, activityLog, commits, ticketAttachments } from '../db/schema';
+import { eq, and, sql, desc, ilike, or, count, asc } from 'drizzle-orm';
+import { MAX_IMAGE_BYTES, MAX_ATTACHMENTS_PER_TICKET, sniffImageType, nextClosedAt, isClosedStatus, purgeExpiredAttachments } from '../services/attachments';
 import { ticketCreateSchema, ticketInputSchema, normalizeStatus } from '../validation/tickets';
 import { authenticate, AuthRequest } from '../middleware/auth';
 
 const router = Router({ mergeParams: true });
 router.use(authenticate);
+const imageUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_IMAGE_BYTES, files: 1 } });
+const attachmentMeta = { id: true, ticketId: true, commentId: true, uploadedById: true, filename: true, mimeType: true, sizeBytes: true, createdAt: true } as const;
 
 // ─── List tickets for a project ───────────────────────────────────────────────
 router.get('/', async (req, res, next) => {
@@ -47,6 +51,7 @@ router.post('/', async (req: AuthRequest, res, next) => {
 
     const [ticket] = await db.insert(tickets).values({
       ...body,
+      closedAt: isClosedStatus(body.status) ? new Date() : null,
       projectId,
       key,
       reporterId: req.userId,
@@ -75,8 +80,16 @@ router.get('/:ticketId', async (req, res, next) => {
         owner: { columns: { id: true, name: true, avatarUrl: true } },
         parentRoot: { columns: { id: true, key: true, externalId: true, title: true } },
         comments: {
-          with: { user: { columns: { id: true, name: true, avatarUrl: true } } },
+          with: {
+            user: { columns: { id: true, name: true, avatarUrl: true } },
+            attachments: { columns: attachmentMeta, orderBy: (a, { asc }) => [asc(a.createdAt)] },
+          },
           orderBy: (c, { asc }) => [asc(c.createdAt)],
+        },
+        attachments: {
+          columns: attachmentMeta,
+          with: { uploadedBy: { columns: { id: true, name: true } } },
+          orderBy: (a, { asc }) => [asc(a.createdAt)],
         },
         activity: {
           orderBy: (a, { desc }) => [desc(a.createdAt)],
@@ -97,8 +110,11 @@ router.patch('/:ticketId', async (req: AuthRequest, res, next) => {
     if (!old) return res.status(404).json({ error: 'Ticket not found' });
 
     const parsed=ticketInputSchema.safeParse(req.body); if(!parsed.success)return res.status(400).json({error:'Validation failed',details:parsed.error.flatten()});
+    const closedAt = parsed.data.status !== undefined
+      ? nextClosedAt(old.status, parsed.data.status, old.closedAt, new Date())
+      : old.closedAt;
     const [updated] = await db.update(tickets)
-      .set({ ...parsed.data, updatedAt: new Date() } as any)
+      .set({ ...parsed.data, closedAt, updatedAt: new Date() } as any)
       .where(eq(tickets.id, ticketId))
       .returning();
 
@@ -133,7 +149,10 @@ router.get('/:ticketId/comments', async (req, res, next) => {
     const ticketId = parseInt(req.params.ticketId);
     const rows = await db.query.comments.findMany({
       where: eq(comments.ticketId, ticketId),
-      with: { user: { columns: { id: true, name: true, avatarUrl: true } } },
+      with: {
+        user: { columns: { id: true, name: true, avatarUrl: true } },
+        attachments: { columns: attachmentMeta, orderBy: (a, { asc }) => [asc(a.createdAt)] },
+      },
       orderBy: (c, { asc }) => [asc(c.createdAt)],
     });
     res.json(rows);
@@ -148,6 +167,82 @@ router.post('/:ticketId/comments', async (req: AuthRequest, res, next) => {
     const [comment] = await db.insert(comments).values({ ticketId, userId: req.userId!, body }).returning();
     await db.insert(activityLog).values({ ticketId, userId: req.userId, action: 'commented', newValue: body.slice(0, 100) });
     res.status(201).json(comment);
+  } catch (err) { next(err); }
+});
+
+// ─── Image attachments ────────────────────────────────────────────────────────
+// Stored in Postgres bytea; auto-purged 5 days after the ticket is closed
+// (closed / closed_not_a_defect). Reopening cancels the purge.
+router.get('/:ticketId/attachments', async (req, res, next) => {
+  try {
+    await purgeExpiredAttachments().catch((e) => console.error('[attachments] purge failed:', e));
+    const rows = await db.query.ticketAttachments.findMany({
+      where: eq(ticketAttachments.ticketId, parseInt(req.params.ticketId)),
+      columns: attachmentMeta,
+      with: { uploadedBy: { columns: { id: true, name: true } } },
+      orderBy: (a, { asc }) => [asc(a.createdAt)],
+    });
+    res.json(rows);
+  } catch (err) { next(err); }
+});
+
+router.post('/:ticketId/attachments', imageUpload.single('file'), async (req: AuthRequest, res, next) => {
+  try {
+    const ticketId = parseInt(req.params.ticketId);
+    const ticket = await db.query.tickets.findFirst({ where: eq(tickets.id, ticketId), columns: { id: true } });
+    if (!ticket) return res.status(404).json({ error: 'Ticket not found' });
+    if (!req.file) return res.status(400).json({ error: 'No image uploaded (multipart field "file")' });
+    const mimeType = sniffImageType(req.file.buffer);
+    if (!mimeType) return res.status(400).json({ error: 'Only PNG, JPEG, GIF or WebP images are allowed' });
+    let commentId: number | null = null;
+    if (req.body?.commentId) {
+      commentId = parseInt(req.body.commentId);
+      const comment = await db.query.comments.findFirst({ where: and(eq(comments.id, commentId), eq(comments.ticketId, ticketId)), columns: { id: true } });
+      if (!comment) return res.status(400).json({ error: 'commentId does not belong to this ticket' });
+    }
+    const [{ value }] = await db.select({ value: count() }).from(ticketAttachments).where(eq(ticketAttachments.ticketId, ticketId));
+    if (Number(value) >= MAX_ATTACHMENTS_PER_TICKET) {
+      return res.status(400).json({ error: `Attachment limit reached (${MAX_ATTACHMENTS_PER_TICKET} images per ticket)` });
+    }
+    const filename = (req.file.originalname || 'image').replace(/[^\w. -]+/g, '_').slice(0, 255);
+    const [row] = await db.insert(ticketAttachments).values({
+      ticketId, commentId, uploadedById: req.userId, filename, mimeType,
+      sizeBytes: req.file.buffer.length, data: req.file.buffer,
+    }).returning({ id: ticketAttachments.id, ticketId: ticketAttachments.ticketId, commentId: ticketAttachments.commentId, uploadedById: ticketAttachments.uploadedById, filename: ticketAttachments.filename, mimeType: ticketAttachments.mimeType, sizeBytes: ticketAttachments.sizeBytes, createdAt: ticketAttachments.createdAt });
+    await db.insert(activityLog).values({ ticketId, userId: req.userId, action: 'attachment_added', newValue: filename });
+    res.status(201).json(row);
+  } catch (err: any) {
+    if (err?.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: `Image too large (max ${MAX_IMAGE_BYTES / 1024 / 1024} MB)` });
+    next(err);
+  }
+});
+
+router.get('/:ticketId/attachments/:attachmentId/content', async (req, res, next) => {
+  try {
+    await purgeExpiredAttachments().catch((e) => console.error('[attachments] purge failed:', e));
+    const row = await db.query.ticketAttachments.findFirst({
+      where: and(eq(ticketAttachments.id, parseInt(req.params.attachmentId)), eq(ticketAttachments.ticketId, parseInt(req.params.ticketId))),
+    });
+    if (!row) return res.status(404).json({ error: 'Attachment not found (it may have been auto-purged 5 days after the issue closed)' });
+    res.setHeader('Content-Type', row.mimeType);
+    res.setHeader('Content-Length', String(row.data.length));
+    res.setHeader('Content-Disposition', `inline; filename="${row.filename.replace(/"/g, '')}"`);
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "sandbox");
+    res.send(row.data);
+  } catch (err) { next(err); }
+});
+
+router.delete('/:ticketId/attachments/:attachmentId', async (req: AuthRequest, res, next) => {
+  try {
+    const ticketId = parseInt(req.params.ticketId);
+    const [deleted] = await db.delete(ticketAttachments)
+      .where(and(eq(ticketAttachments.id, parseInt(req.params.attachmentId)), eq(ticketAttachments.ticketId, ticketId)))
+      .returning({ filename: ticketAttachments.filename });
+    if (!deleted) return res.status(404).json({ error: 'Attachment not found' });
+    await db.insert(activityLog).values({ ticketId, userId: req.userId, action: 'attachment_deleted', oldValue: deleted.filename });
+    res.status(204).send();
   } catch (err) { next(err); }
 });
 

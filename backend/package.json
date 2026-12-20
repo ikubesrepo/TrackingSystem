@@ -9,7 +9,8 @@
     "start:prod": "tsx src/db/migrate.ts && node dist/index.js",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate.ts",
-    "db:studio": "drizzle-kit studio"
+    "db:studio": "drizzle-kit studio",
+    "test": "tsx --test src/services/attachments.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.39.0",

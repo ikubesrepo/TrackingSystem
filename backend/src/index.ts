@@ -12,6 +12,7 @@ import aiRoutes from './routes/ai';
 import reportRoutes from './routes/reports';
 import importRoutes from './routes/imports';
 import { errorHandler } from './middleware/errorHandler';
+import { startAttachmentPurgeScheduler } from './services/attachments';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -37,6 +38,7 @@ app.get('/api/health', (_req, res) => res.json({ status: 'ok', time: new Date().
 
 app.use(errorHandler);
 
+startAttachmentPurgeScheduler();
 app.listen(PORT, () => console.log(`Tracking System API running on http://localhost:${PORT}`));
 
 export default app;
