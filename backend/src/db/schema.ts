@@ -187,7 +187,9 @@ export const usersRelations = relations(users, ({ many }) => ({
   projectMemberships: many(projectMembers),
   assignedTickets: many(tickets, { relationName: 'assignee' }),
   reportedTickets: many(tickets, { relationName: 'reporter' }),
+  ownerTickets: many(tickets, { relationName: 'owner' }),
   comments: many(comments),
+  activityLogs: many(activityLog),
 }));
 
 export const projectsRelations = relations(projects, ({ one, many }) => ({
@@ -218,6 +220,12 @@ export const ticketsRelations = relations(tickets, ({ one, many }) => ({
   parentRoot: one(tickets, { fields: [tickets.parentRootId], references: [tickets.id], relationName: 'parentRoot' }),
   comments: many(comments),
   activity: many(activityLog),
+  childTickets: many(tickets, { relationName: 'parentRoot' }),
+}));
+
+export const activityLogRelations = relations(activityLog, ({ one }) => ({
+  ticket: one(tickets, { fields: [activityLog.ticketId], references: [tickets.id] }),
+  user: one(users, { fields: [activityLog.userId], references: [users.id] }),
 }));
 
 export const commentsRelations = relations(comments, ({ one }) => ({

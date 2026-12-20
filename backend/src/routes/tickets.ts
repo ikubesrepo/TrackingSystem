@@ -128,6 +128,18 @@ router.delete('/:ticketId', async (req, res, next) => {
 });
 
 // ─── Comments ─────────────────────────────────────────────────────────────────
+router.get('/:ticketId/comments', async (req, res, next) => {
+  try {
+    const ticketId = parseInt(req.params.ticketId);
+    const rows = await db.query.comments.findMany({
+      where: eq(comments.ticketId, ticketId),
+      with: { user: { columns: { id: true, name: true, avatarUrl: true } } },
+      orderBy: (c, { asc }) => [asc(c.createdAt)],
+    });
+    res.json(rows);
+  } catch (err) { next(err); }
+});
+
 router.post('/:ticketId/comments', async (req: AuthRequest, res, next) => {
   try {
     const ticketId = parseInt(req.params.ticketId);
